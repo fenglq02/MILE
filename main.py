@@ -3,6 +3,8 @@ import os
 from database import setup_database
 from miner import AgentMiner
 from validator import Validator
+from schema_analyzer import SchemaAnalyzer
+from llm_client import DeepSeekClient
 
 def main():
     db_path = "mile.db"
@@ -13,14 +15,27 @@ def main():
     print("--- 步骤 1: 初始化 T+1 数据湖模拟 ---")
     setup_database(db_path)
     
-    # 2. Run Miner
-    print("\n--- 步骤 2: Agent Miner 启动，扫描业务里程碑 ---")
-    miner = AgentMiner(db_path)
+    # 2. Schema Analysis and AI Metadata Generation
+    print("\n--- 步骤 2: AI 自动执行表结构分析与元数据生成 ---")
+    analyzer = SchemaAnalyzer(db_path)
+    schema_info = analyzer.get_schema_summary()
+    
+    llm = DeepSeekClient()
+    dynamic_metadata = llm.generate_metadata(schema_info)
+    
+    print("\n--- [DEBUG] AI 生成的动态元数据 ---")
+    import json
+    print(json.dumps(dynamic_metadata, indent=2, ensure_ascii=False))
+    print("--- [DEBUG] End of Metadata ---\n")
+
+    # 3. Run Miner
+    print("\n--- 步骤 3: Agent Miner 启动，扫描业务里程碑 ---")
+    miner = AgentMiner(db_path, metadata=dynamic_metadata)
     candidates = miner.discover_milestones()
     print(f"发现了 {len(candidates)} 个潜在里程碑。")
     
-    # 3. Validate and Show Results
-    print("\n--- 步骤 3: 沙箱验证与逻辑对比 ---")
+    # 4. Validate and Show Results
+    print("\n--- 步骤 4: 沙箱验证与逻辑对比 ---")
     validator = Validator(db_path)
     
     for i, candidate in enumerate(candidates, 1):

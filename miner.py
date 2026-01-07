@@ -4,19 +4,23 @@ from metadata import METADATA
 from llm_client import DeepSeekClient
 
 class AgentMiner:
-    def __init__(self, db_path="mile.db"):
+    def __init__(self, db_path="mile.db", metadata=None):
         self.db_path = db_path
         self.llm = DeepSeekClient()
+        self.metadata = metadata
 
     def discover_milestones(self):
         """
         Rule-based discovery process:
-        1. Call LLM to generate discovery rules based ONLY on Metadata.
+        1. Use provided Metadata.
         2. Execute rules locally on the database.
         3. Convert results to Milestone Proposals.
         """
-        print(f"[Miner] 正在基于元数据请求 DeepSeek 生成挖掘规则...")
-        rules = self.llm.generate_rules(METADATA)
+        if not self.metadata:
+            raise ValueError("Metadata must be provided to Miner.")
+            
+        print(f"[Miner] 正在基于动态元数据请求 DeepSeek 生成挖掘规则...")
+        rules = self.llm.generate_rules(self.metadata)
         
         print("\n--- [DEBUG] DeepSeek 返回的挖掘规则 ---")
         print(json.dumps(rules, indent=2, ensure_ascii=False))

@@ -5,7 +5,19 @@ import requests
 class DeepSeekClient:
     def __init__(self, api_key=None):
         self.api_key = api_key or os.getenv("DEEPSEEK_API_KEY")
-        self.base_url = "https://api.deepseek.com/v1" # Hypothetical standard endpoint
+        
+        # Fallback to config.json
+        if not self.api_key:
+            config_path = os.path.join(os.path.dirname(__file__), "config.json")
+            if os.path.exists(config_path):
+                try:
+                    with open(config_path, "r") as f:
+                        config = json.load(f)
+                        self.api_key = config.get("DEEPSEEK_API_KEY")
+                except Exception as e:
+                    print(f"Warning: Failed to load config.json: {e}")
+                    
+        self.base_url = "https://api.deepseek.com/v1"
 
     def generate_rules(self, metadata):
         """
@@ -13,7 +25,7 @@ class DeepSeekClient:
         The AI does NOT see any actual data.
         """
         if not self.api_key:
-            return self._mock_rules()
+            raise ValueError("DEEPSEEK_API_KEY is not set. Cannot generate rules without API key.")
 
         prompt = f"""
 你是一个银行业务专家 AI。你的任务是根据提供的数据库元数据，精心设计【少量且高质量】的 SQL 发现规则，用于识别业务中最具影响力的里程碑。
@@ -68,41 +80,62 @@ class DeepSeekClient:
             # Handle both list and nested object responses
             return result if isinstance(result, list) else result.get("rules", [])
         except Exception as e:
-            print(f"DeepSeek API Error: {e}. Falling back to mock rules.")
-            return self._mock_rules()
+            print(f"DeepSeek API Error: {e}")
+            raise
 
-    def _mock_rules(self):
-        """Mock rules for when API key is missing or calls fail."""
-        return [
-            {
-                "law": "时间 (Temporal)",
-                "rule_name": "营收破纪录分析",
-                "description": "自动发掘营收创下历史新高的部门",
-                "sql": """
-                    SELECT b.department, b.metric_value, 
-                    '【时间法则】' || b.department || '今日实现营收 ' || b.metric_value || '，成功打破该部门历史最高纪录！' as milestone_description
-                    FROM business_data b
-                    WHERE b.metric_name = 'Revenue' AND b.date = '2026-01-01'
-                    AND b.metric_value > (
-                        SELECT COALESCE(MAX(metric_value), 0) 
-                        FROM business_data 
-                        WHERE department = b.department AND metric_name = 'Revenue' AND date < '2026-01-01'
-                    )
-                """
-            },
-            {
-                "law": "结构 (Structural)",
-                "rule_name": "帕累托贡献挖掘",
-                "description": "识别对总营收贡献率超过 50% 的核心部门",
-                "sql": """
-                    SELECT b.department, b.metric_value,
-                    '【结构法则】深水区突破：' || b.department || '今日以一己之力贡献了全行 ' || ROUND(b.metric_value * 100.0 / t.total_val, 1) || '% 的营收！' as milestone_description
-                    FROM business_data b, (SELECT SUM(metric_value) as total_val FROM business_data WHERE date = '2026-01-01' AND metric_name = 'Revenue') t
-                    WHERE b.date = '2026-01-01' AND b.metric_name = 'Revenue'
-                    AND b.metric_value > t.total_val * 0.5
-                """
-            }
-        ]
+    def generate_metadata(self, schema_info):
+        """
+        Takes raw database schema and sample data, and asks AI to generate 
+        semantic business metadata.
+        """
+        if not self.api_key:
+            raise ValueError("DEEPSEEK_API_KEY is not set. Cannot generate metadata without API key.")
+
+        prompt = f"""
+你是一个银行数据架构师。你的任务是分析提供的数据库 Schema 和样本数据，并生成一份【结构化业务元数据】。
+这份元数据将用于后续的 AI 挖掘任务。
+
+数据库 Schema 信息:
+{json.dumps(schema_info, indent=2, ensure_ascii=False)}
+
+【生成要求】:
+1. 识别核心业务表：通常是包含 metric_value 或类似数值字段的表。
+2. 识别维度 (Entities)：从文本字段中提取维度，并描述其业务含义。
+3. 识别指标 (Metrics)：从指标名称字段的样本中提取具体的业务指标（如营收、逾期率等）。
+4. 定义属性：为每个指标定义极性 (polarity: positive/negative)、单位 (unit) 和聚合逻辑 (aggregation: sum/average)。
+5. 定义规则建议：根据业务逻辑，建议 Pareto 阈值等。
+
+返回格式必须是以下 JSON 结构:
+{{
+    "entities": {{
+        "entity_name": {{ "description": "...", "field": "..." }}
+    }},
+    "metrics_properties": {{
+        "Metric Name": {{ "polarity": "positive/negative", "unit": "...", "aggregation": "sum/average" }}
+    }},
+    "business_rules": {{ "Pareto_Threshold": 0.8, "Outlier_Sigma": 3 }}
+}}
+"""
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+        
+        payload = {
+            "model": "deepseek-chat",
+            "messages": [{"role": "user", "content": prompt}],
+            "response_format": {"type": "json_object"}
+        }
+
+        try:
+            print("[LLM] 正在分析 Schema 并自动生成业务元数据...")
+            response = requests.post(f"{self.base_url}/chat/completions", headers=headers, json=payload, timeout=60)
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            return json.loads(content)
+        except Exception as e:
+            print(f"Metadata Generation Error: {e}")
+            raise
 
 if __name__ == "__main__":
     client = DeepSeekClient()
